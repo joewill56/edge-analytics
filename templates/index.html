@@ -60,6 +60,9 @@ header input{font:inherit;padding:8px 10px;border-radius:8px;border:1px solid va
 .plan .price button{display:block;margin:6px 0 0 auto}
 #sheet a{color:var(--h)}
 main a{color:var(--h)}
+.mini{height:6px;background:var(--line);border-radius:3px;margin:3px 0}.mini i{display:block;height:100%;border-radius:3px;background:var(--d)}.mini.act i{background:var(--good)}
+ul.ins{padding-left:18px;margin:8px 0}ul.ins li{margin:5px 0}
+details.rec{border-top:1px solid var(--line);padding:7px 0;font-size:14px}details.rec summary{cursor:pointer}
 .disc{font-size:11px;color:var(--mute);margin-top:18px}
 </style>
 </head>
@@ -322,22 +325,64 @@ function renderUp(){
   v.innerHTML=(j.events.length?cardsWithAds(j):`<div class="msg">${t('nomatches')}</div>`)+backtest(j.metrics);mountAds();
 }
 
+
+/* ---------------- track record ---------------- */
+const ago=iso=>{const m=Math.round((Date.now()-new Date(iso))/60000);if(isNaN(m))return '';if(m<2)return 'just now';if(m<90)return m+' min ago';const hh=Math.round(m/60);return hh<48?hh+' h ago':Math.round(hh/24)+' days ago'};
+const dshort=s=>new Date(s).toLocaleDateString(S.lang,{day:'numeric',month:'short'});
+function trendSvg(tr){
+  if(tr.length<2)return '';
+  const W=300,H=90,P=6,n=tr.length,x=i=>P+i*(W-2*P)/(n-1),y=v=>H-P-(H-2*P)*Math.min(1,Math.max(0,v));
+  const line=(k,col,dash)=>`<polyline fill="none" stroke="${col}" stroke-width="2" ${dash?'stroke-dasharray="4 3"':''} points="${tr.map((w,i)=>x(i)+','+y(w[k])).join(' ')}"/>`;
+  return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto"><line x1="${P}" x2="${W-P}" y1="${y(.5)}" y2="${y(.5)}" stroke="var(--line)"/>${line('expected','var(--d)',true)}${line('hit','var(--good)',false)}</svg>
+  <div class="lab"><span style="color:var(--good)">━ actual</span> &nbsp; <span style="color:var(--d)">╍ expected</span> · weekly, last ${n} weeks (week of ${dshort(tr[0].week)} to ${dshort(tr[n-1].week)})</div>`;
+}
+function grpTable(rows,title){
+  if(!rows.length)return '';
+  return `<div class="card"><b>${title}</b><table><tr><th>${title.replace('By ','')}</th><th>Predictions</th><th>Right</th><th>Expected</th></tr>${rows.map(r=>`<tr><td style="text-align:left">${esc(r.name)}</td><td>${r.n}</td><td class="${r.n>=20&&r.hit>=r.expected-0.03?'pos':'neg'}">${pct(r.hit)}</td><td>${pct(r.expected)}</td></tr>`).join('')}</table>${rows.some(r=>r.n<20)?'<div class="lab">Groups under 20 predictions are shown for transparency only. Too small to read much into.</div>':''}</div>`;
+}
+function recRow(r){
+  const won=r.status==='won',p=r.probs||[],xg=r.xg||[];
+  const pr=p[0]!=null?`Model 1X2 at publication: Home ${pct(p[0])} · Draw ${pct(p[1])} · Away ${pct(p[2])}`:'';
+  const xs=xg[0]!=null?`Model expected goals ${xg[0]}–${xg[1]}`+(r.score?` · actual ${r.score.replace('-','–')}`:''):'';
+  return `<details class="rec"><summary><span class="${won?'pos':'neg'}">${won?'✓':'✗'}</span> ${esc(r.home)} v ${esc(r.away)} <span class="lab">· ${esc(r.label)} ${pct(r.prob)} · ${r.score?r.score.replace('-','–'):''}</span></summary>
+  <div class="lab">${dshort(r.commence)} · ${r.kind==='main'?'Main pick':'Extra market'} · predicted before kickoff (recorded ${ago(r.published)}, never edited)</div>
+  ${pr?`<div class="lab">${pr}</div>`:''}${xs?`<div class="lab">${xs}</div>`:''}</details>`;
+}
+function trackView(tj){
+  const o=tj.overall,c=tj.counts||{},rg=tj.range||{};
+  let x='';
+  if(tj.storage==='temporary'&&ls.get('adm'))x+=`<div class="card note">History is stored temporarily on this host and resets when the site restarts. Add a free Postgres DATABASE_URL to keep it permanently.</div>`;
+  x+=`<div class="card"><b>Track record</b> <span class="lab">${tj.updated?'· updated '+ago(tj.updated):''}${tj.scheduled?'':' · updates when the site is visited'}</span>
+  <div class="lab">Every prediction is saved before kickoff, never edited, and settled from real results. Losses are shown too.</div>
+  <table>
+   <tr><td>Predictions published</td><td>${c.published||0}</td></tr>
+   <tr><td>Settled (won / lost)</td><td>${o.n} (<span class="pos">${c.won||0}</span> / <span class="neg">${c.lost||0}</span>)</td></tr>
+   <tr><td>Waiting for the match</td><td>${c.pending||0}${c.void?` · void ${c.void}`:''}</td></tr>
+   <tr><td>Actually right</td><td><b>${o.n?pct(o.hit):'–'}</b></td></tr>
+   <tr><td>Model expected</td><td>${o.n?pct(o.expected):'–'}</td></tr>
+   <tr><td>Brier score</td><td>${o.n?o.brier:'–'}</td></tr>
+   <tr><td>Log loss</td><td>${o.n?o.logloss:'–'}</td></tr>
+   <tr><td>Period</td><td>${rg.from?dshort(rg.from)+' to '+dshort(rg.to):'–'}</td></tr>
+  </table>
+  <div class="lab">Brier score and log loss measure how good the probabilities are (lower is better; a Brier of 0.25 is no better than a coin flip). ${tj.main&&tj.main.n?`Main picks alone: ${pct(tj.main.hit)} right (${tj.main.n}). Extra markets: ${tj.extra.n?pct(tj.extra.hit)+' ('+tj.extra.n+')':'none settled yet'}.`:''}</div></div>`;
+  if(tj.insights&&tj.insights.length)x+=`<div class="card"><b>What the record shows</b><ul class="ins">${tj.insights.map(s=>`<li>${esc(s)}</li>`).join('')}</ul><div class="lab">Written automatically from the numbers. One match can carry several predictions, so they are not fully independent.</div></div>`;
+  if(tj.calibration&&tj.calibration.length)x+=`<div class="card"><b>Does "70%" really mean 70%?</b><table><tr><th>Rated</th><th>Predictions</th><th>Expected → actual</th></tr>${tj.calibration.map(b=>`<tr><td>${pct(b.lo)}–${pct(b.hi)}</td><td>${b.n}</td><td style="min-width:46%"><div class="mini"><i style="width:${b.avg_pred*100}%"></i></div><div class="mini act"><i style="width:${b.hit*100}%"></i></div><span class="lab">${pct(b.avg_pred)} → ${pct(b.hit)}</span></td></tr>`).join('')}</table><div class="lab">Grey = what the model expected, green = what happened. Bands with few predictions are noisy.</div></div>`;
+  if(tj.trend&&tj.trend.length>=2)x+=`<div class="card"><b>Weekly trend</b>${trendSvg(tj.trend)}</div>`;
+  x+=grpTable(tj.by_league||[],'By league')+grpTable(tj.by_market||[],'By market');
+  if((tj.by_version||[]).length>1)x+=grpTable(tj.by_version,'By model version');
+  if(tj.singles_roi)x+=`<div class="card"><b>Straight picks (1 / X / 2)</b><div class="lab">Flat 1 unit at best odds seen: ${tj.singles_roi.bets} bets, return <b class="${tj.singles_roi.roi>=0?'pos':'neg'}">${(tj.singles_roi.roi*100).toFixed(1)}%</b>. Being right often is not the same as making money, and double-chance returns are not shown because their real odds are not fetched.</div></div>`;
+  if(tj.recent&&tj.recent.length)x+=`<div class="card"><b>Recent results</b> <span class="lab">tap a row for the analysis recorded before the match</span>${tj.recent.map(recRow).join('')}</div>`;
+  else x+=`<div class="card"><div class="lab">No settled predictions yet. They appear here after the matches are played.</div></div>`;
+  return x;
+}
+
 async function load(force=false){
   const lg=$('#league').value, v=$('#view');
   v.innerHTML=`<div class="msg">${t('loading')}</div>`;
   if(tab==='tr'){
     $('#metrics').textContent='';
-    const res=await fetch('/api/track'), tj=await res.json();
-    if(!res.ok){v.innerHTML=`<div class="msg">${esc(tj.error||'Error')}</div>`;return}
-    const o=tj.overall, lab={'1':'Home win','2':'Away win','X':'Draw','1X':'Home or Draw','X2':'Away or Draw','12':'Home or Away'};
-    let x='';
-    if(tj.storage==='temporary'&&ls.get('adm'))x+=`<div class="card note">History is stored temporarily on this host and resets when the site restarts. Add a free Postgres DATABASE_URL to keep it permanently.</div>`;
-    x+=`<div class="card"><b>Overall (settled picks)</b>`+(o.settled?`<table><tr><td>Picks settled</td><td>${o.settled}</td></tr><tr><td>Won</td><td>${o.wins}</td></tr><tr><td>Actual hit rate</td><td><b>${pct(o.hit_rate)}</b></td></tr><tr><td>Model expected</td><td>${pct(o.avg_predicted)}</td></tr></table><div class="lab">If actual is well below expected, the model is overconfident. ${o.settled<100?'Fewer than 100 picks is too few to judge.':''}</div>`:`<div class="lab">No settled picks yet. Picks are locked before kickoff and settle after the match once results are published.</div>`)+`</div>`;
-    const types=Object.entries(tj.by_type);
-    if(types.length)x+=`<div class="card"><b>By pick type</b><table><tr><th>Pick</th><th>Played</th><th>Won</th><th>Actual</th><th>Expected</th></tr>${types.map(([k,b])=>`<tr><td>${k} · ${lab[k]}</td><td>${b.settled}</td><td>${b.wins}</td><td>${pct(b.hit_rate)}</td><td>${pct(b.avg_predicted)}</td></tr>`).join('')}</table></div>`;
-    if(tj.singles_roi)x+=`<div class="card"><b>Straight picks (1 / X / 2)</b><div class="lab">Flat 1 unit at best odds seen: ${tj.singles_roi.bets} bets, ROI <b class="${tj.singles_roi.roi>=0?'pos':'neg'}">${(tj.singles_roi.roi*100).toFixed(1)}%</b>. Double-chance ROI is not shown because real double-chance odds are not fetched.</div></div>`;
-    if(tj.recent.length)x+=`<div class="card"><b>Recent results</b> <span class="lab">(${tj.pending} pending)</span><table>${tj.recent.map(r=>`<tr><td style="text-align:left">${esc(r.home)} v ${esc(r.away)}<div class="lab">${new Date(r.commence).toLocaleDateString(S.lang,{day:'numeric',month:'short'})} · ${r.pick_code} · ${pct(r.pick_prob)}</div></td><td>${r.score||''}</td><td class="${r.status==='won'?'pos':'neg'}">${r.status}</td></tr>`).join('')}</table></div>`;
-    v.innerHTML=x;return;
+    let tj;try{const res=await fetch('/api/track');tj=await res.json();if(!res.ok)throw new Error(tj.error||'Error')}catch(e){v.innerHTML=`<div class="msg">${esc(e.message||'Error')}</div>`;return}
+    v.innerHTML=trackView(tj);return;
   }
   if(tab==='rt'){
     const r=await (await fetch('/api/ratings?league='+lg)).json();
