@@ -1,5 +1,6 @@
 import difflib
 import logging
+import hmac
 import html as htmllib
 import re
 import secrets
@@ -23,7 +24,7 @@ import pricing
 import subs
 import track
 from picks import recommend
-from config import ADMIN_TOKEN, ADSTERRA_SNIPPETS, BLEND_WEIGHT, LEAGUES, MONETAG_SCRIPTS, PLANS, POPUP_SCRIPTS, PUBLIC_URL, UNLOCK_GRACE_HOURS
+from config import ADMIN_TOKEN, CRON_KEY, CRON_MIN_CREDITS, CRON_REFRESH_HOURS, TRACK_LEAGUES, ADSTERRA_SNIPPETS, BLEND_WEIGHT, LEAGUES, MONETAG_SCRIPTS, PLANS, POPUP_SCRIPTS, PUBLIC_URL, UNLOCK_GRACE_HOURS
 from features import implied_probs
 
 logging.basicConfig(level=logging.INFO)
@@ -122,11 +123,55 @@ def api_predictions():
     return jsonify(events=shown, meta=meta, trained=model.is_trained(code), metrics=model.metrics(code), **extra)
 
 
+_cron_lock = threading.Lock()
+
+
+@app.route("/api/cron", methods=["GET", "POST"])
+def api_cron():
+    """Called by a free scheduler (cron-job.org or a Cloudflare cron trigger) every ~10 minutes.
+    1) refreshes odds for the tracked leagues only when due (and only while Odds API credits last), which records picks
+    2) settles every finished match from the free results files. Nobody has to open the site."""
+    key = request.headers.get("X-Cron-Key") or request.args.get("key", "")
+    if not CRON_KEY:
+        return jsonify(error="Cron is not set up (CRON_KEY missing)"), 503
+    if not hmac.compare_digest(key, CRON_KEY):
+        return jsonify(error="Unauthorized"), 401
+    if not _cron_lock.acquire(blocking=False):
+        return jsonify(busy=True)
+    report = {"fetched": [], "skipped": [], "errors": []}
+    try:
+        for sport in TRACK_LEAGUES:
+            last = float(track.state_get("fetch:" + sport) or 0)
+            if time.time() - last < CRON_REFRESH_HOURS * 3600:
+                report["skipped"].append(sport)
+                continue
+            credits = track.state_get("credits_remaining")
+            if credits is not None and int(float(credits)) < CRON_MIN_CREDITS:
+                report["skipped"].append(sport + " (low odds credits)")
+                continue
+            try:
+                _, meta = odds_client.get_odds(sport, force=True)
+                if meta.get("remaining") is not None:
+                    track.state_set("credits_remaining", meta["remaining"])
+                build_predictions(sport)  # cache is fresh now; this records the picks
+                track.state_set("fetch:" + sport, time.time())
+                report["fetched"].append(sport)
+            except Exception as exc:
+                report["errors"].append(f"{sport}: {exc.__class__.__name__}")
+        report["settled"] = track.settle()
+        track.state_set("last_cron", datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+        report["credits_remaining"] = track.state_get("credits_remaining")
+    finally:
+        _cron_lock.release()
+    return jsonify(report)
+
+
 @app.get("/api/track")
 def api_track():
     try:
-        track.settle_async()  # checks real results in the background (at most hourly per league)
-        return jsonify(track.summary())
+        if not CRON_KEY:
+            track.settle_async()  # no scheduler set up: settle in the background when someone looks (at most hourly per league)
+        return jsonify({**track.summary(), "scheduled": bool(CRON_KEY)})
     except Exception as exc:
         app.logger.exception("track failure")
         return jsonify(error=f"Track record unavailable: {exc}"), 500
@@ -340,7 +385,9 @@ def api_pay_start():
         link = payments.init_checkout(tx_ref, plan["ngn"], "NGN", email, PUBLIC_URL + "/pay/return",
                                       "Edge Analytics", f"Premium: {plan_key.replace('_', ' ')}")
     except payments.PayError as exc:
-        return jsonify(error=str(exc)), 502
+        app.logger.warning("Flutterwave start failed: %s | %s", exc, exc.detail)
+        owner_note = f" ({exc.detail})" if _is_admin() and exc.detail else ""
+        return jsonify(error=str(exc) + owner_note), 502
     except Exception:
         app.logger.exception("pay start failed")
         return jsonify(error="Could not start the payment."), 500
@@ -409,6 +456,14 @@ def api_restore():
     if sub and mailer.enabled():
         _email_code(sub)
     return jsonify(ok=True, emailed=mailer.enabled())  # same answer whether or not the email has a plan
+
+
+@app.get("/api/admin/pay-check")
+def api_admin_pay_check():
+    """Owner-only: tests the Flutterwave setup and says exactly what is wrong (never shows the key)."""
+    if not _is_admin():
+        return jsonify(error="Unauthorized"), 401
+    return jsonify(payments.diagnose())
 
 
 @app.get("/api/admin/subs")

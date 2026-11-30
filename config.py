@@ -116,3 +116,10 @@ POPUP_SCRIPTS = _parse_scripts(ADSTERRA_POPUP_HTML)
 # Monetag (or any network) tag code: loaded on page load for FREE users only.
 MONETAG_TAG_HTML = os.getenv("MONETAG_TAG_HTML", "").strip()
 MONETAG_SCRIPTS = _parse_scripts(MONETAG_TAG_HTML)
+
+# --- Scheduled updates (see /api/cron): keep the track record filling and settling without anyone opening the site ---
+CRON_KEY = os.getenv("CRON_KEY", "").strip()  # secret the scheduler sends; /api/cron is off until you set it
+_default_tracked = "soccer_epl,soccer_spain_la_liga,soccer_germany_bundesliga,soccer_italy_serie_a,soccer_france_ligue_one"
+TRACK_LEAGUES = [s.strip() for s in os.getenv("TRACK_LEAGUES", _default_tracked).split(",") if s.strip() in LEAGUES]
+CRON_REFRESH_HOURS = float(os.getenv("CRON_REFRESH_HOURS", "12"))  # how often each tracked league's odds are re-fetched
+CRON_MIN_CREDITS = int(os.getenv("CRON_MIN_CREDITS", "80"))        # stop fetching odds when Odds API credits fall below this
