@@ -12,6 +12,11 @@ small{color:#666}.sub{border:1px solid #ddd;border-radius:10px;padding:10px;marg
 <button id="save">Save token on this device</button>
 <small>Saving it gives this phone free full access, shows the Retrain button and API credits left. Do this only on your own devices.</small>
 
+<h3>Test online payments</h3>
+<small>Checks your Flutterwave key and settings and tells you what is wrong. Nothing is charged.</small>
+<button id="paycheck" class="alt">Test payments</button>
+<textarea id="payout" rows="9" readonly></textarea>
+
 <h3>Give someone premium (bank transfer, gift)</h3>
 <small>Creates a real subscription with its own unique code. Giving the same email another plan extends their current one.</small>
 <input id="email" type="email" placeholder="Customer email (required)">
@@ -31,6 +36,11 @@ const tok=()=>$('#adm').value.trim()||localStorage.getItem('adm')||'';
 $('#adm').value=localStorage.getItem('adm')||'';
 const api=(url,method,body)=>fetch(url,{method,headers:{'Content-Type':'application/json','X-Admin-Token':tok()},body:body?JSON.stringify(body):undefined}).then(async r=>({ok:r.ok,j:await r.json()}));
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+$('#paycheck').onclick=async()=>{
+  $('#payout').value='Testing…';
+  const {ok,j}=await api('/api/admin/pay-check','GET');
+  $('#payout').value=ok?JSON.stringify(j,null,2):(j.error||'Error');
+};
 $('#save').onclick=()=>{localStorage.setItem('adm',$('#adm').value.trim());alert('Saved')};
 $('#grant').onclick=async()=>{
   const {ok,j}=await api('/api/admin/grant','POST',{email:$('#email').value,plan:$('#plan').value});
