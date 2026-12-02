@@ -13,8 +13,8 @@ MODEL_DIR.mkdir(exist_ok=True)
 DB_PATH = DATA_DIR / "betting.db"
 
 ODDS_API_KEY = os.getenv("ODDS_API_KEY", "").strip()
-ODDS_REGIONS = os.getenv("ODDS_REGIONS", "uk,eu")
-ODDS_CACHE_TTL = int(os.getenv("ODDS_CACHE_TTL", "7200"))  # seconds; protects free quota
+ODDS_REGIONS = os.getenv("ODDS_REGIONS", "eu")        # one region = 1 credit per league fetch
+ODDS_CACHE_TTL = int(os.getenv("ODDS_CACHE_TTL", "43200"))  # seconds (12 h): odds younger than this are NEVER re-bought
 HIST_SEASONS = int(os.getenv("HIST_SEASONS", "5"))
 ADMIN_TOKEN = os.getenv("ADMIN_TOKEN", "")
 # Optional Postgres URL (e.g. free Neon) so the track record survives restarts
@@ -123,3 +123,17 @@ _default_tracked = "soccer_epl,soccer_spain_la_liga,soccer_germany_bundesliga,so
 TRACK_LEAGUES = [s.strip() for s in os.getenv("TRACK_LEAGUES", _default_tracked).split(",") if s.strip() in LEAGUES]
 CRON_REFRESH_HOURS = float(os.getenv("CRON_REFRESH_HOURS", "12"))  # how often each tracked league's odds are re-fetched
 CRON_MIN_CREDITS = int(os.getenv("CRON_MIN_CREDITS", "80"))        # stop fetching odds when Odds API credits fall below this
+
+# --- Odds API credit protection (free plan = 500 credits a month) ---
+ODDS_CREDIT_RESERVE = int(os.getenv("ODDS_CREDIT_RESERVE", "60"))     # below this many credits, visitors never trigger a fetch
+ODDS_USER_FETCH_CAP = int(os.getenv("ODDS_USER_FETCH_CAP", "5"))      # fetches per day that visitors' page views may trigger
+RETRAIN_DAYS = float(os.getenv("RETRAIN_DAYS", "3"))                   # the scheduler re-learns ratings from new results this often
+
+# --- Search engines / contact ---
+GOOGLE_SITE_VERIFICATION = os.getenv("GOOGLE_SITE_VERIFICATION", "").strip()  # the "content" value of Google's verification meta tag
+BING_SITE_VERIFICATION = os.getenv("BING_SITE_VERIFICATION", "").strip()
+CONTACT_EMAIL = os.getenv("CONTACT_EMAIL", "").strip()
+
+# Open access: while ON, every match is unlocked for everyone (free users see the main pick, probabilities and odds, with ads).
+# Premium still adds the extra analysis and removes ads. Set FREE_ACCESS=0 in Render to bring back the daily free limit.
+FREE_ACCESS = os.getenv("FREE_ACCESS", "1").strip().lower() not in ("0", "false", "no", "off", "")

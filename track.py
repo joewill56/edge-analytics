@@ -78,6 +78,8 @@ SCHEMAS = [
         status TEXT NOT NULL DEFAULT 'pending', score TEXT, settled_at TEXT,
         PRIMARY KEY (event_id, market_key))""",
     """CREATE TABLE IF NOT EXISTS cron_state (name TEXT PRIMARY KEY, value TEXT NOT NULL)""",
+    """CREATE TABLE IF NOT EXISTS odds_cache (sport_key TEXT PRIMARY KEY, fetched REAL NOT NULL, remaining TEXT, payload TEXT NOT NULL)""",
+    """CREATE TABLE IF NOT EXISTS model_store (code TEXT NOT NULL, kind TEXT NOT NULL, data TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (code, kind))""",
 ]
 MIGRATIONS = [("picks", "xg_h", "REAL"), ("picks", "xg_a", "REAL"), ("picks", "model_version", "TEXT")]  # older databases
 INDEXES = ["CREATE INDEX IF NOT EXISTS idx_picks_status ON picks (status)",

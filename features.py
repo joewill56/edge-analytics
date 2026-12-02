@@ -24,6 +24,17 @@ class State:
         self.hist: dict[str, deque] = {}
         self.games: dict[str, int] = {}
 
+    def to_dict(self):
+        return {"elo": self.elo, "games": self.games, "hist": {t: [list(x) for x in d] for t, d in self.hist.items()}}
+
+    @classmethod
+    def from_dict(cls, d):
+        s = cls()
+        s.elo, s.games = dict(d["elo"]), dict(d["games"])
+        for t, rows in d["hist"].items():
+            s.hist[t] = deque((tuple(x) for x in rows), maxlen=FORM_N)
+        return s
+
     def _elo(self, t):
         return self.elo.get(t, BASE)
 

@@ -1,0 +1,27 @@
+{% extends "base.html" %}{% block content %}
+<h1>Prediction track record</h1>
+<p>Every prediction is saved before kickoff, never edited, and settled from real results. Losses are shown too.</p>
+{% if s and s.overall.n %}
+<div class="card"><table>
+<tr><td>Predictions published</td><td class="num">{{ s.counts.published }}</td></tr>
+<tr><td>Settled (won / lost)</td><td class="num">{{ s.overall.n }} ({{ s.counts.won }} / {{ s.counts.lost }})</td></tr>
+<tr><td>Waiting for the match</td><td class="num">{{ s.counts.pending }}</td></tr>
+<tr><td>Actually right</td><td class="num"><b>{{ (s.overall.hit * 100)|round|int }}%</b></td></tr>
+<tr><td>The model expected</td><td class="num">{{ (s.overall.expected * 100)|round|int }}%</td></tr>
+<tr><td>Brier score (lower is better)</td><td class="num">{{ s.overall.brier }}</td></tr>
+<tr><td>Log loss (lower is better)</td><td class="num">{{ s.overall.logloss }}</td></tr>
+{% if s.range.from %}<tr><td>Period</td><td class="num">{{ s.range.from }} to {{ s.range.to }}</td></tr>{% endif %}
+</table></div>
+<h2>What the record shows</h2><div class="card"><ul>{% for i in s.insights %}<li>{{ i }}</li>{% endfor %}</ul></div>
+{% if s.calibration %}<h2>Does "70%" really mean 70%?</h2><div class="card"><table><tr><th>Rated</th><th class="num">Predictions</th><th class="num">Expected</th><th class="num">Actual</th></tr>
+{% for b in s.calibration %}<tr><td>{{ (b.lo*100)|round|int }}-{{ (b.hi*100)|round|int }}%</td><td class="num">{{ b.n }}</td><td class="num">{{ (b.avg_pred*100)|round|int }}%</td><td class="num">{{ (b.hit*100)|round|int }}%</td></tr>{% endfor %}</table></div>{% endif %}
+{% if s.by_league %}<h2>By league</h2><div class="card"><table><tr><th>League</th><th class="num">Predictions</th><th class="num">Right</th><th class="num">Expected</th></tr>
+{% for r in s.by_league %}<tr><td>{{ r.name }}</td><td class="num">{{ r.n }}</td><td class="num">{{ (r.hit*100)|round|int }}%</td><td class="num">{{ (r.expected*100)|round|int }}%</td></tr>{% endfor %}</table></div>{% endif %}
+{% if s.by_market %}<h2>By market</h2><div class="card"><table><tr><th>Market</th><th class="num">Predictions</th><th class="num">Right</th><th class="num">Expected</th></tr>
+{% for r in s.by_market[:12] %}<tr><td>{{ r.name }}</td><td class="num">{{ r.n }}</td><td class="num">{{ (r.hit*100)|round|int }}%</td><td class="num">{{ (r.expected*100)|round|int }}%</td></tr>{% endfor %}</table></div>{% endif %}
+<p class="mute">One match can carry several predictions, so they are not fully independent. Brier score of 0.25 is no better than a coin flip. Being right often is not the same as making money.</p>
+{% else %}
+<div class="card"><p>The record is just starting. Predictions are being saved before kickoff and will appear here once their matches are played, with every result, wins and losses alike.</p></div>
+{% endif %}
+<p><a class="cta" href="/">Open the live predictions</a> <a href="/about">How the predictions work</a></p>
+{% endblock %}

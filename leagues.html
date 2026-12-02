@@ -1,0 +1,6 @@
+{% extends "base.html" %}{% block content %}
+<h1>Football leagues: team ratings, fixtures and results</h1>
+<p>Pick a league to see team strength ratings, upcoming fixtures with bookmaker-implied probabilities, and recent results. For model probabilities, goals markets and extra analysis, open the live app.</p>
+<div class="card"><ul>{% for slug, name in league_links %}<li><a href="/leagues/{{ slug }}">{{ name }}</a></li>{% endfor %}</ul></div>
+<p><a class="cta" href="/">Open the live predictions</a></p>
+{% endblock %}

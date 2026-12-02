@@ -1,4 +1,5 @@
 import difflib
+import gzip
 import logging
 import hmac
 import html as htmllib
@@ -24,7 +25,8 @@ import pricing
 import subs
 import track
 from picks import recommend
-from config import ADMIN_TOKEN, CRON_KEY, CRON_MIN_CREDITS, CRON_REFRESH_HOURS, TRACK_LEAGUES, ADSTERRA_SNIPPETS, BLEND_WEIGHT, LEAGUES, MONETAG_SCRIPTS, PLANS, POPUP_SCRIPTS, PUBLIC_URL, UNLOCK_GRACE_HOURS
+import seo
+from config import ADMIN_TOKEN, CRON_KEY, FREE_ACCESS, CRON_MIN_CREDITS, CRON_REFRESH_HOURS, RETRAIN_DAYS, TRACK_LEAGUES, ADSTERRA_SNIPPETS, BLEND_WEIGHT, LEAGUES, MONETAG_SCRIPTS, PLANS, POPUP_SCRIPTS, PUBLIC_URL, UNLOCK_GRACE_HOURS
 from features import implied_probs
 
 logging.basicConfig(level=logging.INFO)
@@ -40,9 +42,9 @@ def _league(sport_key):
     return LEAGUES[sport_key]
 
 
-def build_predictions(sport_key: str, force=False):
+def build_predictions(sport_key: str, force=False, fetch=True, source="user"):
     code = LEAGUES[sport_key]["code"]
-    events, meta = odds_client.get_odds(sport_key, force=force)
+    events, meta = odds_client.get_odds(sport_key, force=force, fetch=fetch, source=source)
     teams = model.known_teams(code)
     out, to_save = [], []
     for ev in sorted(events, key=lambda e: e["commence"]):
@@ -79,9 +81,28 @@ def build_predictions(sport_key: str, force=False):
     return out, meta
 
 
+app.register_blueprint(seo.bp)
+_COMPRESS = {"text/html", "application/json", "text/css", "application/javascript", "application/xml", "text/plain", "image/svg+xml"}
+
+
+@app.after_request
+def _speed(resp):
+    """Smaller pages and cached static files: faster on slow connections, and a better score with Google."""
+    if request.path.startswith("/static/"):
+        resp.headers.setdefault("Cache-Control", "public, max-age=86400")
+    if (resp.status_code == 200 and not resp.direct_passthrough and resp.mimetype in _COMPRESS
+            and "gzip" in request.headers.get("Accept-Encoding", "") and "Content-Encoding" not in resp.headers):
+        data = resp.get_data()
+        if len(data) > 600:
+            resp.set_data(gzip.compress(data, 5))
+            resp.headers["Content-Encoding"] = "gzip"
+            resp.headers["Vary"] = "Accept-Encoding"
+    return resp
+
+
 @app.get("/")
 def index():
-    return render_template("index.html", leagues=LEAGUES)
+    return render_template("index.html", leagues=LEAGUES, **seo.home_context())
 
 
 @app.get("/health")
@@ -111,16 +132,18 @@ def api_predictions():
         return jsonify(error="Unknown league"), 400
     code = LEAGUES[sport]["code"]
     try:
-        events, meta = build_predictions(sport, force=request.args.get("force") == "1")
+        force = _is_admin() and request.args.get("force") == "1"  # a visitor can never spend credits by adding ?force=1
+        events, meta = build_predictions(sport, force=force, source="admin" if force else "user")
     except odds_client.OddsError as exc:
         return jsonify(error=str(exc), trained=model.is_trained(code)), 502
     except Exception as exc:
         app.logger.exception("prediction failure")
         return jsonify(error=f"Unexpected error: {exc}"), 500
     shown, extra = _gate_events(events)
+    odds_updated = meta.get("fetched_at")
     if not _is_admin():
         meta = {}  # API credit counts are for the owner only
-    return jsonify(events=shown, meta=meta, trained=model.is_trained(code), metrics=model.metrics(code), **extra)
+    return jsonify(events=shown, meta=meta, odds_updated=odds_updated, trained=model.is_trained(code), metrics=model.metrics(code), **extra)
 
 
 _cron_lock = threading.Lock()
@@ -141,8 +164,8 @@ def api_cron():
     report = {"fetched": [], "skipped": [], "errors": []}
     try:
         for sport in TRACK_LEAGUES:
-            last = float(track.state_get("fetch:" + sport) or 0)
-            if time.time() - last < CRON_REFRESH_HOURS * 3600:
+            age = odds_client.age_seconds(sport)  # the odds cache lives in the database, so restarts do not reset it
+            if age is not None and age < CRON_REFRESH_HOURS * 3600:
                 report["skipped"].append(sport)
                 continue
             credits = track.state_get("credits_remaining")
@@ -150,15 +173,18 @@ def api_cron():
                 report["skipped"].append(sport + " (low odds credits)")
                 continue
             try:
-                _, meta = odds_client.get_odds(sport, force=True)
-                if meta.get("remaining") is not None:
-                    track.state_set("credits_remaining", meta["remaining"])
-                build_predictions(sport)  # cache is fresh now; this records the picks
-                track.state_set("fetch:" + sport, time.time())
+                odds_client.get_odds(sport, force=True, source="cron")
+                build_predictions(sport, fetch=False)  # records the picks from the odds just stored
                 report["fetched"].append(sport)
             except Exception as exc:
                 report["errors"].append(f"{sport}: {exc.__class__.__name__}")
         report["settled"] = track.settle()
+        # keep team ratings fresh from new results (no odds credits involved): ingest results + retrain in the background
+        last_train = float(track.state_get("last_train") or 0)
+        if time.time() - last_train > RETRAIN_DAYS * 86400 and not JOB["running"]:
+            track.state_set("last_train", time.time())
+            threading.Thread(target=_run_refresh, args=([LEAGUES[s]["code"] for s in TRACK_LEAGUES],), daemon=True).start()
+            report["retraining"] = True
         track.state_set("last_cron", datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
         report["credits_remaining"] = track.state_get("credits_remaining")
     finally:
@@ -201,7 +227,9 @@ def ad_frame():
         snippet = _ADS[0][0]
     r = make_response('<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
                       '<style>html,body{margin:0;padding:0;background:transparent}</style></head><body>' + snippet + '</body></html>')
-    r.headers["Content-Security-Policy"] = "sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox"
+    # raw=1 (owner testing) or opening the address directly in a tab: no sandbox, so you can see what the ad network does by itself
+    if request.args.get("raw") != "1" and request.headers.get("Sec-Fetch-Dest") != "document":
+        r.headers["Content-Security-Policy"] = "sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox"
     r.headers["Cache-Control"] = "no-store"
     r.headers["X-Robots-Tag"] = "noindex"
     return r
@@ -219,12 +247,12 @@ def _gate_events(events):
     for e in events:
         if prem:
             shown.append(gate.shape(e, prem["tier"]))
-        elif e["id"] in unlocked:
+        elif FREE_ACCESS or e["id"] in unlocked:
             shown.append(gate.shape(e, "free"))
         else:
             shown.append(gate.redact(e))
     extra = {"admin": admin, "premium": bool(prem), "premium_until": prem["expires"] if prem else None,
-             "quota": gate.quota(token),
+             "quota": gate.quota(token), "free_access": FREE_ACCESS,
              # ad spots (size only; the ad code itself is served from /ad-frame). Owner can preview with ?adtest=1
              "ads": ADS_META if (not prem or (admin and request.args.get("adtest") == "1")) else [],
              "popup": POPUP_SCRIPTS if (not prem or (admin and request.args.get("adtest") == "1")) else [],
@@ -244,7 +272,7 @@ def api_unlock():
     if sport not in LEAGUES or not event_id:
         return jsonify(error="Bad request"), 400
     try:
-        events, _ = odds_client.get_odds(sport)
+        events, _ = odds_client.get_odds(sport, fetch=False)  # unlocking never spends credits
     except odds_client.OddsError as exc:
         return jsonify(error=str(exc)), 502
     ev = next((e for e in events if e["id"] == event_id), None)
@@ -280,7 +308,7 @@ def api_search():
         if odds_client.cached_events(sport) is None:
             continue
         try:
-            events, _ = build_predictions(sport)
+            events, _ = build_predictions(sport, fetch=False)  # search never spends credits
         except Exception:
             continue
         searched += 1
@@ -456,6 +484,23 @@ def api_restore():
     if sub and mailer.enabled():
         _email_code(sub)
     return jsonify(ok=True, emailed=mailer.enabled())  # same answer whether or not the email has a plan
+
+
+@app.get("/api/admin/ad-check")
+def api_admin_ad_check():
+    """Owner-only: shows how the site read the ad codes pasted in Render (no secrets involved)."""
+    if not _is_admin():
+        return jsonify(error="Unauthorized"), 401
+    def host(s):
+        m = re.search(r"""src=["'](?:https:)?//([^/"']+)""", s)
+        return m.group(1) if m else "inline code"
+    return jsonify(
+        banner_units_found=len(ADSTERRA_SNIPPETS),
+        shown_in_page=[{"type": "native banner" if "container-" in s else "banner", "width": d["w"] or "full", "height": d["h"], "from": host(s)} for s, d in _ADS],
+        skipped_too_tall=len(ADSTERRA_SNIPPETS) - len(_ADS),
+        popup_scripts=[x.get("src", "inline code") for x in POPUP_SCRIPTS],
+        monetag_scripts=[x.get("src", "inline code") for x in MONETAG_SCRIPTS],
+        how_to_test="Open /ad-frame?i=0 in a normal tab: if the ad appears there, the network is serving to your site.")
 
 
 @app.get("/api/admin/pay-check")

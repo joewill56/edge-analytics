@@ -1,0 +1,23 @@
+{% extends "base.html" %}{% block content %}
+<h1>{{ name }}: team ratings, fixtures and results</h1>
+<p>Team strength ratings, upcoming fixtures with bookmaker-implied probabilities and recent results for the {{ name }}. Ratings update as new results arrive.</p>
+<p><a class="cta" href="/?league={{ sport }}">Open the live {{ name }} predictions</a></p>
+
+<h2>Upcoming {{ name }} fixtures</h2>
+{% if fixtures %}<div class="card"><table><tr><th>Match</th><th>Kickoff</th><th class="num">Home</th><th class="num">Draw</th><th class="num">Away</th></tr>
+{% for f in fixtures %}<tr><td>{{ f.home }} v {{ f.away }}</td><td>{{ f.when }}</td><td class="num">{{ f.p[0] }}%</td><td class="num">{{ f.p[1] }}%</td><td class="num">{{ f.p[2] }}%</td></tr>{% endfor %}</table></div>
+<p class="mute">Percentages are the probabilities implied by the average bookmaker odds with the bookmakers' margin removed ({{ fixtures[0].books }}+ bookmakers). Edge Analytics' own model probabilities, goals markets and picks are in the live app.</p>
+{% else %}<p class="mute">Fixtures appear here when bookmaker odds are loaded for this league. Open the live app to load them.</p>{% endif %}
+
+{% if ratings %}<h2>{{ name }} team strength ratings</h2>
+<div class="card"><table><tr><th>#</th><th>Team</th><th class="num">Rating</th><th class="num">Matches</th></tr>
+{% for r in ratings %}<tr><td>{{ loop.index }}</td><td>{{ r.team }}</td><td class="num">{{ r.elo }}</td><td class="num">{{ r.games }}</td></tr>{% endfor %}</table></div>
+<p class="mute">An Elo-style rating: 1500 is average, higher is stronger. It rises and falls with each result, and a win over a strong team moves it more. <a href="/about">How the ratings are used</a>.</p>{% endif %}
+
+{% if results %}<h2>Recent {{ name }} results</h2>
+<div class="card"><table><tr><th>Date</th><th>Match</th><th class="num">Score</th></tr>
+{% for r in results %}<tr><td>{{ r[0] }}</td><td>{{ r[1] }} v {{ r[2] }}</td><td class="num">{{ r[3] }}-{{ r[4] }}</td></tr>{% endfor %}</table></div>{% endif %}
+
+<h2>More</h2>
+<p><a href="/track-record">See how our predictions have performed</a> · <a href="/leagues">All leagues</a></p>
+{% endblock %}

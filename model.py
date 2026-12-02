@@ -1,6 +1,9 @@
 """Train / load / predict. Per league: a 1X2 classifier + Poisson goal models (with Dixon-Coles rho)."""
+import base64
 import json
+import logging
 import threading
+import time
 from datetime import datetime, timezone
 
 import joblib
@@ -13,11 +16,14 @@ from sklearn.preprocessing import StandardScaler
 
 import db
 import markets
+import track
 from config import BLEND_WEIGHT, MODEL_DIR
-from features import FEATURES, build_training_frame, implied_probs
+from features import FEATURES, State, build_training_frame, implied_probs
 
+log = logging.getLogger(__name__)
 _lock = threading.Lock()
 _cache: dict = {}
+_has: dict = {}
 
 
 def _paths(code):
@@ -97,7 +103,7 @@ def train_league(code: str) -> dict:
     df = db.load_matches(code)
     if len(df) < 300:
         raise ValueError(f"Only {len(df)} matches for {code}; run ingestion first.")
-    frame, _ = build_training_frame(df)
+    frame, final_state = build_training_frame(df)
     X, y = frame[FEATURES].values, frame["y"].values
     hg, ag = frame["hg"].values, frame["ag"].values
 
@@ -138,9 +144,47 @@ def train_league(code: str) -> dict:
     joblib.dump(final, mpath)
     joblib.dump({"ph": ph_f, "pa": pa_f, "rho": rho_f}, gpath)
     jpath.write_text(json.dumps(metrics, indent=2))
+    _persist(code, final_state)
     with _lock:
         _cache.pop(code, None)
+        _has[code] = (True, float("inf"))
     return metrics
+
+
+def _persist(code, state):
+    """Keep the trained model AND the learned team ratings in the database. Free hosting wipes local files on every
+    restart; this lets the site start instantly instead of re-downloading data and retraining all leagues."""
+    try:
+        track._ensure()
+        mpath, jpath, gpath = _paths(code)
+        now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        items = [("clf", base64.b64encode(mpath.read_bytes()).decode()), ("goals", base64.b64encode(gpath.read_bytes()).decode()),
+                 ("metrics", jpath.read_text()), ("state", json.dumps(state.to_dict()))]
+        for kind, data in items:
+            track._run("INSERT INTO model_store (code, kind, data, updated_at) VALUES (?,?,?,?) "
+                       "ON CONFLICT (code, kind) DO UPDATE SET data=excluded.data, updated_at=excluded.updated_at",
+                       (code, kind, data, now), fetch=False)
+    except Exception:
+        log.exception("could not save model for %s to the database", code)
+
+
+def _db_rows(code):
+    try:
+        track._ensure()
+        return {r["kind"]: r["data"] for r in track._run("SELECT kind, data FROM model_store WHERE code=?", (code,), fetch=True) or []}
+    except Exception:
+        log.exception("could not read model for %s from the database", code)
+        return {}
+
+
+def _restore_files(code, rows):
+    mpath, jpath, gpath = _paths(code)
+    if "clf" in rows:
+        mpath.write_bytes(base64.b64decode(rows["clf"]))
+        if "goals" in rows:
+            gpath.write_bytes(base64.b64decode(rows["goals"]))
+        if "metrics" in rows:
+            jpath.write_text(rows["metrics"])
 
 
 def _load(code):
@@ -148,9 +192,21 @@ def _load(code):
         if code in _cache:
             return _cache[code]
         mpath, jpath, gpath = _paths(code)
+        rows = {}
+        if not mpath.exists():
+            rows = _db_rows(code)
+            _restore_files(code, rows)
         if not mpath.exists():
             return None
-        _, state = build_training_frame(db.load_matches(code))
+        rows = rows or _db_rows(code)
+        state = None
+        if "state" in rows:
+            try:
+                state = State.from_dict(json.loads(rows["state"]))
+            except Exception:
+                log.exception("saved ratings for %s unreadable", code)
+        if state is None:  # older installs: rebuild from stored matches
+            _, state = build_training_frame(db.load_matches(code))
         metrics = json.loads(jpath.read_text()) if jpath.exists() else {}
         goals = joblib.load(gpath) if gpath.exists() else None
         _cache[code] = (joblib.load(mpath), state, metrics, goals)
@@ -158,7 +214,18 @@ def _load(code):
 
 
 def is_trained(code):
-    return _paths(code)[0].exists()
+    if _paths(code)[0].exists():
+        return True
+    ok, until = _has.get(code, (False, 0))
+    if time.time() < until:
+        return ok
+    try:
+        track._ensure()
+        ok = bool(track._run("SELECT 1 AS x FROM model_store WHERE code=? AND kind='clf'", (code,), fetch=True))
+    except Exception:
+        ok = False
+    _has[code] = (ok, float("inf") if ok else time.time() + 30)  # a "no" is rechecked every 30 s, a "yes" is remembered
+    return ok
 
 
 def metrics(code):

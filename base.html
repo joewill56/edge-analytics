@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ title }}</title>
+<meta name="description" content="{{ description }}">
+<link rel="canonical" href="{{ canonical }}">
+{% if gsv %}<meta name="google-site-verification" content="{{ gsv }}">{% endif %}
+{% if bsv %}<meta name="msvalidate.01" content="{{ bsv }}">{% endif %}
+<meta property="og:type" content="website"><meta property="og:site_name" content="{{ site }}">
+<meta property="og:title" content="{{ title }}"><meta property="og:description" content="{{ description }}">
+<meta property="og:url" content="{{ canonical }}"><meta property="og:image" content="{{ og_image }}">
+<meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="{{ title }}"><meta name="twitter:description" content="{{ description }}"><meta name="twitter:image" content="{{ og_image }}">
+<meta name="theme-color" content="#0e1116"><link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/static/icon-192.png"><link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--ink:#14171c;--mute:#6b7280;--line:#e5e7eb;--h:#2563eb;--good:#059669;--warn:#b45309}
+@media (prefers-color-scheme:dark){:root{--bg:#0e1116;--card:#171b22;--ink:#e8eaed;--mute:#98a0ab;--line:#262c36;--h:#60a5fa;--good:#34d399;--warn:#fbbf24}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 system-ui,sans-serif}
+a{color:var(--h)}header{padding:12px 16px;border-bottom:1px solid var(--line);display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+header img{height:30px;width:auto;display:block}nav a{margin-right:12px;text-decoration:none;font-weight:600;font-size:14px}
+main{max-width:780px;margin:0 auto;padding:16px}h1{font-size:26px;line-height:1.25;margin:8px 0 12px}h2{font-size:19px;margin:22px 0 8px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin:12px 0;overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:14px}th,td{padding:6px 4px;text-align:left;border-bottom:1px solid var(--line)}th{color:var(--mute);font-weight:600}
+.num{text-align:right;white-space:nowrap}.mute{color:var(--mute);font-size:14px}.pos{color:var(--good);font-weight:600}.cta{display:inline-block;background:var(--h);color:#fff;text-decoration:none;font-weight:600;padding:10px 16px;border-radius:10px;margin:6px 0}
+footer{max-width:780px;margin:24px auto;padding:16px;border-top:1px solid var(--line);font-size:13px;color:var(--mute)}footer a{margin-right:10px}
+ul{padding-left:20px}li{margin:5px 0}
+</style>
+{% for j in jsonld %}<script type="application/ld+json">{{ j|safe }}</script>
+{% endfor %}</head><body>
+<header><a href="/"><img src="/static/logo-wide.png" alt="Edge Analytics"></a>
+<nav><a href="/">Live predictions</a><a href="/leagues">Leagues</a><a href="/track-record">Track record</a><a href="/about">About</a></nav></header>
+<main>{% block content %}{% endblock %}</main>
+<footer><p><a href="/leagues">Leagues</a><a href="/track-record">Track record</a><a href="/about">How it works</a><a href="/responsible-gambling">Responsible gambling</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/contact">Contact</a></p>
+<p>18+ only. Edge Analytics provides statistical estimates for information and entertainment. Predictions are not guaranteed and nothing here is financial or betting advice. Gamble responsibly.</p></footer>
+</body></html>
