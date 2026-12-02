@@ -3,7 +3,17 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Edge — Match Analytics</title>
+<title>{{ seo.title }}</title>
+<meta name="description" content="{{ seo.description }}">
+<link rel="canonical" href="{{ seo.canonical }}">
+{% if seo.gsv %}<meta name="google-site-verification" content="{{ seo.gsv }}">{% endif %}
+{% if seo.bsv %}<meta name="msvalidate.01" content="{{ seo.bsv }}">{% endif %}
+<meta property="og:type" content="website"><meta property="og:site_name" content="{{ seo.site }}">
+<meta property="og:title" content="{{ seo.title }}"><meta property="og:description" content="{{ seo.description }}">
+<meta property="og:url" content="{{ seo.canonical }}"><meta property="og:image" content="{{ seo.og_image }}">
+<meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="{{ seo.title }}"><meta name="twitter:description" content="{{ seo.description }}"><meta name="twitter:image" content="{{ seo.og_image }}">
+{% for j in seo.jsonld %}<script type="application/ld+json">{{ j|safe }}</script>
+{% endfor %}
 <link rel="manifest" href="/manifest.webmanifest">
 <meta name="theme-color" content="#0e1116">
 <meta name="mobile-web-app-capable" content="yes">
@@ -16,7 +26,9 @@
 @media (prefers-color-scheme:dark){:root{--bg:#0e1116;--card:#171b22;--ink:#e8eaed;--mute:#98a0ab;--line:#262c36;--h:#60a5fa;--d:#6b7280;--a:#fb7185;--good:#34d399;--warn:#fbbf24}}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,sans-serif;padding-bottom:40px}
 header{position:sticky;top:0;background:var(--bg);padding:12px 14px;border-bottom:1px solid var(--line);z-index:5}
-h1{margin:0 0 8px;line-height:0}.logo{height:34px;width:auto;max-width:100%}
+.brand{margin:0 0 2px;line-height:0}.logo{height:34px;width:auto;max-width:100%}
+h1.tagline{margin:4px 0 8px;font-size:13px;font-weight:500;color:var(--mute);line-height:1.3}
+.seo{max-width:760px;margin:8px auto 0;padding:0 14px;color:var(--mute);font-size:14px;line-height:1.6}.seo h2{font-size:16px;color:var(--ink);margin:18px 0 6px}.seo a{color:var(--h)}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 select,button{font:inherit;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
 button.primary{background:var(--h);border-color:var(--h);color:#fff}
@@ -68,7 +80,8 @@ details.rec{border-top:1px solid var(--line);padding:7px 0;font-size:14px}detail
 </head>
 <body>
 <header>
-  <h1><img src="/static/logo-wide.png" alt="Edge Analytics" class="logo"></h1>
+  <div class="brand"><img src="/static/logo-wide.png" alt="Edge Analytics" class="logo"></div>
+  <h1 class="tagline">Football predictions, match probabilities and a public track record</h1>
   <div class="row">
     <select id="league">{% for k,v in leagues.items() %}<option value="{{k}}">{{v.name}}</option>{% endfor %}</select>
     <span class="tabs row"><button id="t-up" class="on" data-i18n="up">Upcoming</button><button id="t-rt" data-i18n="rt">Ratings</button><button id="t-tr" data-i18n="tr">Track record</button></span>
@@ -85,6 +98,15 @@ details.rec{border-top:1px solid var(--line);padding:7px 0;font-size:14px}detail
   <div id="view"><div class="msg">Loading…</div></div>
   <p class="disc" data-i18n="disc"></p>
 </main>
+<section class="seo">
+  <h2>How Edge Analytics works</h2>
+  <p>Edge Analytics estimates football results from team strength ratings, recent form and goal models, then compares its probabilities with bookmaker odds. It covers match results, over/under goals, both teams to score, double chance and handicaps. Every prediction is saved before kickoff and published, losses included, on the <a href="/track-record">track record</a>. Read <a href="/about">how the predictions are made</a>.</p>
+  <h2>Leagues covered</h2>
+  <p>{% for slug, name in seo.league_links %}<a href="/leagues/{{ slug }}">{{ name }}</a>{% if not loop.last %} · {% endif %}{% endfor %}</p>
+  <h2>Frequently asked questions</h2>
+  {% for q, a in seo.faq %}<p><b>{{ q }}</b><br>{{ a }}</p>{% endfor %}
+  <p><a href="/about">About</a> · <a href="/responsible-gambling">Responsible gambling</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a> · <a href="/contact">Contact</a></p>
+</section>
 <div id="modal" class="modal" hidden><div id="sheet"></div></div>
 <script>
 const $=s=>document.querySelector(s);
@@ -176,7 +198,7 @@ function cardsWithAds(j){
   return j.events.map((e,i)=>card(e)+(i%3===2?ad:'')).join('')+ad;
 }
 function addScript(x){const s=document.createElement('script');if(x.src){s.src=x.src;s.async=true}else{s.text=x.code}s.setAttribute('data-cfasync','false');document.body.appendChild(s)}
-let popLoaded=false,tagsLoaded=false;
+let popLoaded=false,tagsLoaded=false,popArmed=false;
 /* Pop-up ad code (e.g. Adsterra Social Bar): loaded once, for free users, right after they unlock a match.
    The unlock never waits for it: nothing is locked behind watching an ad. */
 function injectPopup(){
@@ -188,9 +210,11 @@ function injectTags(){
 }
 function headerState(j){
   S.popup=j.popup||[];S.tags=j.tags||[];injectTags();
+  /* open access: no unlock tap, so the pop-up ad code loads 20 s after arrival (never straight on landing: Google and users dislike that) */
+  if(j.free_access&&!popArmed&&S.popup.length){popArmed=true;setTimeout(injectPopup,20000)}
   $('#goadfree').hidden=!!j.premium;
   $('#badge').textContent=j.admin?'Admin · full access':(j.premium?t('prem_badge',{d:new Date(j.premium_until*1000).toLocaleDateString(S.lang)}):'');
-  $('#quota').textContent=(!j.premium&&j.quota)?t('free_left',{n:Math.max(0,j.quota.limit-j.quota.used)}):'';
+  $('#quota').textContent=(!j.premium&&j.quota&&!j.free_access)?t('free_left',{n:Math.max(0,j.quota.limit-j.quota.used)}):'';
 }
 /* ---------------- search (looks only at leagues already loaded on the server) ---------------- */
 S.query='';
@@ -321,8 +345,9 @@ function renderUp(){
   const mt=j.metrics;
   $('#metrics').textContent=mt?`Backtest: model log-loss ${mt.log_loss}${mt.market_log_loss?` vs market ${mt.market_log_loss}`:''}${mt.blend_log_loss?` · blended ${mt.blend_log_loss}`:''} · accuracy ${pct(mt.accuracy)}${j.meta&&j.meta.remaining!=null?` · API credits left: ${j.meta.remaining}`:''}`:'';
   headerState(j);
+  const oa=j.odds_updated?`<div class="lab">Odds updated ${ago(j.odds_updated)}</div>`:'';
   if(!S.ok){v.innerHTML=`<div class="msg">${esc(j.error||'Error')}${j.trained===false?'<br>Model not trained yet.':''}</div>`;return}
-  v.innerHTML=(j.events.length?cardsWithAds(j):`<div class="msg">${t('nomatches')}</div>`)+backtest(j.metrics);mountAds();
+  v.innerHTML=oa+(j.events.length?cardsWithAds(j):`<div class="msg">${t('nomatches')}</div>`)+backtest(j.metrics);mountAds();
 }
 
 
@@ -409,6 +434,7 @@ S.lang=detectLang();S.cur=detectCur();
 $('#lang').innerHTML=Object.entries(LANGS).map(([k,n])=>`<option value="${k}" ${k===S.lang?'selected':''}>${n}</option>`).join('');
 $('#lang').onchange=e=>{S.lang=e.target.value;ls.set('lang',S.lang);applyLang()};
 $('#league').onchange=()=>{S.query='';$('#q').value='';load()};
+{const q0=new URLSearchParams(location.search).get('league');if(q0&&[...$('#league').options].some(o=>o.value===q0))$('#league').value=q0}
 $('#refresh').onclick=retrain;
 $('#refresh').hidden=!ls.get('adm');
 $('#goadfree').onclick=openPaywall;
